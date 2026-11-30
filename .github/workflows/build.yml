@@ -180,8 +180,8 @@ jobs:
   #   ~/.ssh/zcu102_key    보드 접속 키(보드 authorized_keys 에 등록)
   #   leejaymin/nestc-ssh  ~/nestc-sota/build 를 빌드한 이미지. 번들 생성도 같은 이미지에서 한다.
   # 보드에 준비해 둔 것: ~/nest-compiler-sota (build_aarch64, build_aarch64_multi)
-  # 번들 생성·보드 실행 스크립트와 모델 설정은 SOTA-PNU/nestc-zcu102 의 것을 쓴다.
-  # 그 저장소의 패치 중 이 저장소에 아직 없는 넷을 얹는다(patch_tiling, patch_transpose,
+  # 번들 생성·보드 실행 스크립트, 모델 설정, 패치는 이 저장소의 zcu102/ 에 있다(zcu102/README.md).
+  # 패치 중 컴파일러에 아직 들어가지 않은 넷을 매번 얹는다(patch_tiling, patch_transpose,
   # patch_relu_rescale, patch_vta_max_xfer).
   test-board:
     needs: build
@@ -203,10 +203,10 @@ jobs:
       MULTI_MODELS: "resnet18-4core resnet50-3core"
 
     steps:
+      # 컴파일러 소스는 서버의 ~/nestc-sota 에서 증분 빌드하므로, 여기서는 zcu102/ 만 받는다.
       - uses: actions/checkout@v4
         with:
-          repository: SOTA-PNU/nestc-zcu102
-          path: zcu102
+          sparse-checkout: zcu102
 
       # ~/.ssh/config 는 건드리지 않고 이 job 전용 설정 파일을 쓴다.
       - name: 보드 접속 준비
