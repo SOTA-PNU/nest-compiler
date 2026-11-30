@@ -170,8 +170,11 @@ jobs:
   # GitLab: test-board
   # build 가 통과한 커밋을 ZCU102 보드(VTA/EVTA)에서 실제로 돌린다.
   #   - 이 커밋으로 model-compiler 와 보드 런타임(vta/vtalib) 빌드
-  #   - ResNet-18 / ResNet-50 단일 코어: cat_285 / dog_207 / zebra_340 정답 판정
+  #   - ResNet-18 / ResNet-50 코어 1개: cat_285 / dog_207 / zebra_340 정답 판정
   #   - ResNet-18 4코어 / ResNet-50 3코어 multi-EVTA: 정답 + 커널 oops 0건 + 처리량
+  # 보드 FPGA 는 늘 4코어 EVTA 회로다(2026-11-30 부터 부팅 때 rc.local 이 올린다).
+  # 코어 1개 시험도 그 회로의 코어 0 과 4코어용 런타임(build_aarch64_multi)으로 돈다.
+  # 단일 VTA 회로에서 잰 기준값(ResNet-18 0.478113, 91.5 ms)과 결과가 같다.
   #
   # 보드는 연구실 서버(sota-AIP)에서만 닿는다. 그래서 이 job 은 그 서버의 러너
   # (label zcu102)에서 컨테이너 없이 돈다. 보드는 한 대라 zcu102-board 로 한 번에 하나만 돈다.
@@ -179,7 +182,7 @@ jobs:
   #   ~/nestc-sota         이 저장소의 클론과 빌드 디렉터리. 커밋만 바꿔 증분 빌드한다(약 2분).
   #   ~/.ssh/zcu102_key    보드 접속 키(보드 authorized_keys 에 등록)
   #   leejaymin/nestc-ssh  ~/nestc-sota/build 를 빌드한 이미지. 번들 생성도 같은 이미지에서 한다.
-  # 보드에 준비해 둔 것: ~/nest-compiler-sota (build_aarch64, build_aarch64_multi)
+  # 보드에 준비해 둔 것: ~/nest-compiler-sota (build_aarch64_multi), /root/bitstream/vta4.bit
   # 번들 생성·보드 실행 스크립트, 모델 설정, 패치는 이 저장소의 zcu102/ 에 있다(zcu102/README.md).
   # 패치 중 컴파일러에 아직 들어가지 않은 넷을 매번 얹는다(patch_tiling, patch_transpose,
   # patch_relu_rescale, patch_vta_max_xfer).
@@ -267,20 +270,20 @@ jobs:
             python3 /home/xilinx/patch_transpose.py $BOARD_SRC/vta/vtalib/lib/Bundle/CPUBundle_aarch64.cpp
             python3 /home/xilinx/patch_relu_rescale.py $BOARD_SRC
             python3 /home/xilinx/patch_vta_max_xfer.py $BOARD_SRC
-            for b in build_aarch64 build_aarch64_multi; do
-              echo \"--- \$b vtalib ---\"
-              make -C $BOARD_SRC/\$b/vta/vtalib -j2 2>&1 | tail -4
-            done" 2>&1 | tee ../logs/board-build.log
+            echo \"--- build_aarch64_multi vtalib ---\"
+            make -C $BOARD_SRC/build_aarch64_multi/vta/vtalib -j2 2>&1 | tail -4
+            " 2>&1 | tee ../logs/board-build.log
 
       # 이 단계부터 VTA 가 열린다.
-      - name: 단일 코어
+      # 회로는 부팅 때 이미 4코어다. 누가 손으로 바꿔 두었을 수 있으니 한 번 더 올린다.
+      - name: 코어 1개
         run: |
           set -eu
           . "$RUNNER_TEMP/board.sh"
           cd zcu102
           scp scripts/board-build-run.sh scripts/board-bitstream.sh scripts/board-multi-run.sh \
             scripts/board-setup-multi.sh board:/home/xilinx/
-          ssh board "chmod +x /home/xilinx/board-*.sh; /home/xilinx/board-bitstream.sh single"
+          ssh board "chmod +x /home/xilinx/board-*.sh; /home/xilinx/board-bitstream.sh multi"
           : > ../logs/summary.md
           FAIL=0
           for m in $SINGLE_MODELS; do
@@ -294,7 +297,7 @@ jobs:
               ssh board "rm -rf $BB; mkdir -p $BB"
               scp "$OUT"/*.cpp "$OUT"/*.h "$OUT"/*.bin "$OUT"/bundle.conf board:"$BB/"
               ssh board "set -eu; export PATH=\$HOME/bin:\$PATH
-                /home/xilinx/board-build-run.sh --bundle $BB --src $BOARD_SRC --build $BOARD_SRC/build_aarch64"
+                /home/xilinx/board-build-run.sh --bundle $BB --src $BOARD_SRC --build $BOARD_SRC/build_aarch64_multi"
             } 2>&1 | tee "../logs/$m.log" || true
             if grep -q '^== 전부 통과' "../logs/$m.log"; then V=통과; else V=실패; FAIL=1; fi
             { echo "#### $m — $V"; echo '```'
@@ -319,7 +322,6 @@ jobs:
               ssh board "rm -rf $BB; mkdir -p $BB"
               scp "$OUT"/*.cpp "$OUT"/*.h "$OUT"/*.bin "$OUT"/bundle.conf board:"$BB/"
               ssh board "set -eu; export PATH=\$HOME/bin:\$PATH
-                /home/xilinx/board-bitstream.sh multi
                 /home/xilinx/board-multi-run.sh --bundle $BB --src $BOARD_SRC --build $BOARD_SRC/build_aarch64_multi"
             } 2>&1 | tee "../logs/multi-$m.log" || true
             if grep -q '^== 전부 통과' "../logs/multi-$m.log"; then V=통과; else V=실패; echo "FAIL=1" >> "$GITHUB_ENV"; fi
@@ -328,14 +330,6 @@ jobs:
                 "../logs/multi-$m.log" || echo "(측정값 없음)"
               echo '```'; } >> ../logs/summary.md
           done
-
-      # 4코어 비트스트림을 썼든 아니든 단일로 되돌린다. 단일 코어 기준값은 단일 비트스트림의 것이다.
-      - name: 비트스트림 되돌리기
-        if: always()
-        run: |
-          . "$RUNNER_TEMP/board.sh"
-          ssh board "test -x /home/xilinx/board-bitstream.sh && /home/xilinx/board-bitstream.sh single" || \
-            echo "::warning::단일 비트스트림으로 되돌리지 못했다. 재부팅하면 rc.local 이 되돌린다."
 
       - name: 요약
         if: always()

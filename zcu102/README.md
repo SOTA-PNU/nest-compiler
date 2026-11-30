@@ -46,10 +46,10 @@
 
 | 경로 | 내용 |
 |---|---|
-| `nest-compiler-sota/` | 이 저장소의 클론. `build_aarch64`(단일 코어), `build_aarch64_multi`(4코어 구성) |
+| `nest-compiler-sota/` | 이 저장소의 클론. CI 는 `build_aarch64_multi`(4코어 회로용 런타임)만 짓는다. `build_aarch64`(단일 회로용)는 손으로 실험할 때만 |
 | `bundles/nc-*` | 서버가 보낸 번들 |
 | `board-*.sh`, `patch_*.py` | 실행마다 서버가 복사해 넣는다 |
-| `/root/bitstream/vta.bit` | 단일 VTA 비트스트림. 부팅 때 `rc.local` 이 올린다 |
+| `/root/bitstream/vta4.bit` | **4코어 EVTA 비트스트림. 부팅 때 `rc.local` 이 올린다**(2026-11-30~). 원래 쓰던 단일 VTA 는 `vta.bit`, 원래 rc.local 은 `/etc/rc.local.single-20261130` |
 
 - FPGA 는 연속 메모리 **CMA 256 MB** 를 `/dev/xlnk`(root 전용)로 쓴다.
 - 부팅: SD `BOOT.BIN`(FSBL → ATF → PMUFW → U-Boot) → `image.ub` → 루트 `/dev/mmcblk0p2`.
@@ -62,11 +62,10 @@
 | ① checkout | 서버 | 이 저장소의 `zcu102/` 만 받는다 |
 | ② 보드 접속 준비 | 서버 | job 전용 ssh 설정(`~/.ssh/config` 안 건드림), 보드 `CmaFree` 출력 |
 | ③ 컴파일러 빌드 | 서버 `~/nestc-sota` | 그 커밋으로 checkout → `patch_tiling` → 도커에서 `ninja model-compiler image-classifier` |
-| ④ 보드 런타임 빌드 | 보드 | 같은 커밋을 GitHub 에서 받음(DNS 늦으면 30초×5회 재시도) → vtalib 이 서버와 같은지 확인 → 보드 패치 3개 → `make` |
-| ⑤ 단일 코어 | 서버 → 보드 | 단일 비트스트림. 모델마다 번들 생성(도커) → scp → 보드 빌드·추론 |
-| ⑥ multi-EVTA | 서버 → 보드 | 4코어 비트스트림. ResNet-18 4코어, ResNet-50 3코어 |
-| ⑦ 되돌리기 | 보드 | 항상 단일 비트스트림으로 |
-| ⑧ 요약 | GitHub | Actions 요약 표 + `logs/` 14일 보관. 하나라도 실패면 job 실패 |
+| ④ 보드 런타임 빌드 | 보드 | 같은 커밋을 GitHub 에서 받음(DNS 늦으면 30초×5회 재시도) → vtalib 이 서버와 같은지 확인 → 보드 패치 3개 → `build_aarch64_multi` 에서 `make` |
+| ⑤ 코어 1개 | 서버 → 보드 | 4코어 회로를 한 번 더 올림(이미 올라가 있음). 모델마다 번들 생성(도커) → scp → 보드 빌드·추론 |
+| ⑥ multi-EVTA | 서버 → 보드 | 같은 회로. ResNet-18 4코어, ResNet-50 3코어 |
+| ⑦ 요약 | GitHub | Actions 요약 표 + `logs/` 14일 보관. 하나라도 실패면 job 실패 |
 
 판정: 고양이·개·얼룩말 세 장이 `281 / 207 / 340` 이면 통과(285 를 281 로 내는 것은
 int8 양자화의 정상 혼동). 멀티코어는 정답 + 커널 oops 0건.
@@ -75,12 +74,12 @@ int8 양자화의 정상 혼동). 멀티코어는 정답 + 커널 oops 0건.
 
 | 경로 | 내용 |
 |---|---|
-| `models/*.conf` | 단일 코어 모델 기술서. 입력 모양, 전처리, 보정 이미지, 기대 정답 |
+| `models/*.conf` | 코어 1개 모델 기술서. 입력 모양, 전처리, 보정 이미지, 기대 정답 |
 | `models-multi/*.conf` | 멀티 EVTA 기술서. CI 는 `resnet18-4core`, `resnet50-3core` 를 돌린다 |
 | `scripts/gen-bundle.sh` | 기술서 → 번들(.cpp/.h/.bin + Main.cpp). 서버 도커 안에서 |
 | `scripts/board-build-run.sh` | 보드: 번들 빌드 → CMA 관문 → 추론 → 정답 대조 |
 | `scripts/board-multi-run.sh` | 보드: 멀티 EVTA 실행, 처리량·CMA·oops 판정 |
-| `scripts/board-bitstream.sh` | 보드: `single` / `multi` 비트스트림 교체(VTA 사용 중이면 거부) |
+| `scripts/board-bitstream.sh` | 보드: `multi`(기본) / `single` 비트스트림 교체(VTA 사용 중이면 거부) |
 | `scripts/board-setup-multi.sh` | 보드: `build_aarch64_multi` 를 처음 만들 때 |
 | `ci/patch_*.py` | 매 실행 얹는 패치(멱등). 컴파일러 본체에 들어가면 여기서 뺀다 |
 | `ci/make_multi_main.py` 등 | `gen-bundle.sh` 가 부르는 도우미 |
@@ -111,6 +110,10 @@ int8 양자화의 정상 혼동). 멀티코어는 정답 + 커널 oops 0건.
 | ResNet-18 | ResNet-50 | R18 4코어 | R50 3코어 | R50 4코어 |
 |---|---|---|---|---|
 | 91.5 ms (확신도 0.478113) | 418~420 ms | 24.00 img/s | 5.59 img/s | 6.71 img/s |
+
+이 기준값의 코어 1개 수치는 단일 VTA 회로에서 쟀다. 2026-11-30 에 4코어 회로의 코어 0 으로
+같은 번들을 돌려 같은 결과를 얻었으므로(확신도 동일, R18 91.3~91.6 ms, R50 420 ms)
+회로를 4코어로 고정한 뒤에도 그대로 쓴다.
 
 ## 5. 운영에서 지킬 것
 
